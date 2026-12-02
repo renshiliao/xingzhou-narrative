@@ -12,6 +12,7 @@ import json
 import re
 
 from .timelayer import slot_of_text, term_of_text
+from .loader import AxisError
 
 GRIEF_KINDS = {"裂缝", "刺痛", "崩塌", "回归", "回正", "摇摆", "荣光", "坠落", "伤", "爆发"}
 DECIDE_KINDS = {"决策", "复仇", "行动", "爆发", "回归", "摇摆", "回正", "转折"}
@@ -23,6 +24,12 @@ PHASE_BY_KIND = {
     "回正": "回正", "决策": "转折", "转折": "转折",
 }
 PHASE_ORDER = ["高光", "跌落", "壳期", "裂缝", "转折", "爆发", "碎裂", "回正前", "回正"]
+
+
+def _validate_meta(now_iso, axis_name):
+    for label, value in (("now", now_iso), ("name", axis_name)):
+        if "\x00" in str(value):
+            raise AxisError("E05", "%s 含 NUL 字符" % label)
 
 
 class ValidationReport(str):
@@ -53,6 +60,7 @@ def _quote(s, n=400):
 
 def gen_journal(events, now_iso, axis_name="axis.jsonl", star=None, axis_filename=None):
     """按时间标注分组，每组一篇自叙事账。返回 markdown 全文。"""
+    _validate_meta(now_iso, axis_name)
     af = axis_filename or axis_name
     groups = {}
     order = []
@@ -160,6 +168,7 @@ def _shortfall(evs):
 # ---------------- 成长叙事（传模式）----------------
 
 def gen_bio(events, star, linemap, now_iso, axis_name="axis.jsonl", nature=""):
+    _validate_meta(now_iso, axis_name)
     af = axis_name
     out = []
     out.append("# %s·成长叙事（星轴合读·自叙事定锚）\n" % star.get("name", "无名"))
@@ -263,6 +272,7 @@ def _card(dim_name, name, tags, now_iso):
 
 def gen_cards(events, star, linemap, now_iso, axis_name="axis.jsonl"):
     """对己卡组（九类中轴/星上有据的维度；无据维度如实缺）。"""
+    _validate_meta(now_iso, axis_name)
     af = axis_name
     name = star.get("name", "我")
     cards = []

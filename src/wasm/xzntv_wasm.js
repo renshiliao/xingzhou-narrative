@@ -18,13 +18,17 @@ async function load(wasmPath) {
 
   function setMeta(now, name) {
     const mem = new Uint8Array(ex.memory.buffer);
-    const nowBuf = enc.encode(String(now || new Date().toISOString()));
-    const nameBuf = enc.encode(String(name || 'axis.jsonl'));
+    const nowText = String(now || new Date().toISOString());
+    const nameText = String(name || 'axis.jsonl');
+    if (nowText.indexOf('\0') >= 0 || nameText.indexOf('\0') >= 0) return false;
+    const nowBuf = enc.encode(nowText);
+    const nameBuf = enc.encode(nameText);
     if (nowBuf.length > 500 || nameBuf.length > 250) throw new Error('meta too long');
     mem.set(nowBuf, ex.xzntv_in_ptr() + IN_CAP - 512);
     mem[ex.xzntv_in_ptr() + IN_CAP - 512 + nowBuf.length] = 0;
     mem.set(nameBuf, ex.xzntv_in_ptr() + IN_CAP - 768);
     mem[ex.xzntv_in_ptr() + IN_CAP - 768 + nameBuf.length] = 0;
+    return true;
   }
 
   function run(fn, text, now, name) {
@@ -32,7 +36,7 @@ async function load(wasmPath) {
     if (buf.length >= IN_CAP - 1024) throw new Error('input over 1MB cap');
     const mem = new Uint8Array(ex.memory.buffer);
     mem.set(buf, ex.xzntv_in_ptr());
-    setMeta(now, name);
+    if (!setMeta(now, name)) return { error: 'E05', output: '' };
     const n = fn(buf.length);
     if (n < 0) return { error: 'E' + (-n), output: '' };
     return { error: null, output: dec.decode(mem.subarray(ex.xzntv_out_ptr(), ex.xzntv_out_ptr() + n)) };

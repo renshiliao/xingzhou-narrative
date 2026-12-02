@@ -275,6 +275,38 @@ def fix_b4_non_object_request_gets_invalid_request():
     assert len(replies) == 2 and "result" in replies[1], replies
 
 
+def fix_b5_nul_meta_is_rejected_by_python_and_js():
+    from xzntv.engine import gen_journal
+    from xzntv.loader import AxisError, load_axis
+
+    axis = os.path.join(ROOT, "samples", "01-三井寿", "axis.jsonl")
+    events = load_axis(axis)
+    for field, value in (("now", "2026\u000011-27"), ("name", "axis\u0000.jsonl")):
+        kwargs = {"now_iso": "2026-11-27T02:50:49+08:00", "axis_name": "axis.jsonl"}
+        kwargs["now_iso" if field == "now" else "axis_name"] = value
+        try:
+            gen_journal(events, **kwargs)
+        except AxisError as e:
+            assert e.code == "E05", e.code
+        else:
+            raise AssertionError("Python %s NUL 未拒收" % field)
+
+    wrapper = os.path.join(ROOT, "src", "wasm", "xzntv_wasm.js")
+    node_code = (
+        "const {load}=require(process.argv[1]);"
+        "const meta=JSON.parse(process.env.XZ_META_JSON);"
+        "load().then(api=>{const r=api.genJournal(process.env.XZ_AXIS_JSON,meta.now,meta.name);"
+        "process.stdout.write(JSON.stringify(r));});"
+    )
+    env = dict(os.environ)
+    env["XZ_META_JSON"] = json.dumps({"now": "2026\u000011-27", "name": "axis.jsonl"})
+    env["XZ_AXIS_JSON"] = '{"id":"T1","time":"2026-11-24","kind":"裂缝","event":"e","status":"完成","cred":"c","grade":"A","note":"n"}\n'
+    p = subprocess.run(["node", "-e", node_code, wrapper], env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
+    result = json.loads(p.stdout)
+    assert result.get("error") == "E05", result
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
@@ -285,6 +317,7 @@ REGRESSIONS = {
     "B2": fix_b2_wasm_readme_points_to_parity_test,
     "B3": fix_b3_build_export_surface_is_seven,
     "B4": fix_b4_non_object_request_gets_invalid_request,
+    "B5": fix_b5_nul_meta_is_rejected_by_python_and_js,
 }
 
 
