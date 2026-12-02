@@ -307,6 +307,32 @@ def fix_b5_nul_meta_is_rejected_by_python_and_js():
     assert result.get("error") == "E05", result
 
 
+def fix_b6_term_cache_is_keyed_by_path():
+    from xzntv import timelayer
+
+    old_cache = timelayer._TERM_CACHE
+    timelayer._TERM_CACHE = {}
+    try:
+        default_terms = timelayer._load_terms()
+        missing = os.path.join(ROOT, "data", "missing-solar-terms.json")
+        try:
+            timelayer._load_terms(missing)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("missing-path-after-prime 仍命中旧缓存")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            alternate = os.path.join(tmp, "solar-terms.json")
+            alternate_terms = {"terms": [{"name": "替代表", "start": [1, 1], "end": [1, 2],
+                                          "coverage": "2026"}]}
+            _write(alternate, json.dumps(alternate_terms, ensure_ascii=False))
+            assert timelayer._load_terms(alternate) == alternate_terms
+            assert timelayer._load_terms() == default_terms
+    finally:
+        timelayer._TERM_CACHE = old_cache
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
@@ -318,6 +344,7 @@ REGRESSIONS = {
     "B3": fix_b3_build_export_surface_is_seven,
     "B4": fix_b4_non_object_request_gets_invalid_request,
     "B5": fix_b5_nul_meta_is_rejected_by_python_and_js,
+    "B6": fix_b6_term_cache_is_keyed_by_path,
 }
 
 

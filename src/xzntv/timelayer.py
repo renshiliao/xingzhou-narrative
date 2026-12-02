@@ -32,19 +32,20 @@ NARRATIVE_SLOT_WORDS = [
     ("深夜", "深夜"), ("午夜", "深夜"), ("夜", "夜晚"),
 ]
 
-_TERM_CACHE = None
+_TERM_CACHE = {}
 
 
 def _load_terms(path=None):
     global _TERM_CACHE
-    if _TERM_CACHE is not None:
-        return _TERM_CACHE
     if path is None:
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__)))), "data", "solar_terms.json")
+    key = os.path.abspath(os.path.normpath(path))
+    if key in _TERM_CACHE:
+        return _TERM_CACHE[key]
     with open(path, "r", encoding="utf-8") as f:
-        _TERM_CACHE = json.load(f)
-    return _TERM_CACHE
+        _TERM_CACHE[key] = json.load(f)
+    return _TERM_CACHE[key]
 
 
 def slot_of_clock(hour, minute):
