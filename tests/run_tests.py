@@ -3,6 +3,7 @@
 # 改动标注（AGPL §5(a)(b)）：2026-11-27 新增：首发新增件（无上游基线可 diff）
 """单元+不变量测试（零神经纯规则）。跑法：python3 tests/run_tests.py ｜输出 PASS/FAIL 计数。"""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -12,8 +13,8 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 from xzntv.timelayer import slot_of_clock, slot_of_text, term_of_text  # noqa: E402
-from xzntv.loader import AxisError, load_axis  # noqa: E402
-from xzntv.engine import gen_journal, _shortfall  # noqa: E402
+from xzntv.loader import AxisError, Event, load_axis, load_star  # noqa: E402
+from xzntv.engine import gen_bio, gen_cards, gen_journal, _shortfall  # noqa: E402
 
 NPASS = 0
 NFAIL = 0
@@ -113,7 +114,43 @@ for trial in range(50):
 else:
     check("未达节禁空不变量 ×50 随机轴", True)
 
-# 5. 确定性：同输入同 --now 两次输出一致
+# 5. 黄金真值：固定样本+固定机钟的三件哈希与未达集合语义
+fixed_events = [
+    Event("T1", "2026-11-24", "裂缝", "e1", "进行中", "有据", "A", "n", 1),
+    Event("T2", "2026-11-24", "裂缝", "e2", "完成", "", "B", "n", 2),
+    Event("T3", "2026-11-24", "裂缝", "e3", "完成", "有据", "C", "n", 3),
+    Event("T4", "2026-11-24", "裂缝", "e4", "完成", "有据", "A", "", 4),
+    Event("T5", "2026-11-24", "裂缝", "e5", "完成", "有据", "A", "n", 5),
+]
+n_lines, m_lines = _shortfall(fixed_events)
+check("未达集合四轴语义（状态/凭证/C/备注）", n_lines == [
+    "1. 未完成：轴行 T1（状态≠完成）\n",
+    "2. 凭证缺失：轴行 T2（凭证出处=无/空）\n",
+    "3. 待验：轴行 T3（证据级 C，不升级来源档）\n",
+    "4. 旁白缺：轴行 T4（备注空缺）\n",
+] and len(m_lines) == 4 and all(("T%d" % i) in line for i, line in enumerate(m_lines, 1)))
+
+golden_root = os.path.join(ROOT, "samples", "01-三井寿")
+golden_events = load_axis(os.path.join(golden_root, "axis.jsonl"))
+golden_star, golden_linemap = load_star(os.path.join(golden_root, "star.json"))
+golden_now = "2026-11-27T02:50:49+08:00"
+golden_outputs = [
+    ("gen_journal 黄金真值 sha256",
+     gen_journal(golden_events, golden_now, axis_name="axis.jsonl", star=golden_star),
+     "1c5c3a62cacb785a233ef09c2f785d7739f568be9b75faaaf1f4949b913b6048"),
+    ("gen_bio 黄金真值 sha256",
+     gen_bio(golden_events, golden_star, golden_linemap, golden_now,
+             axis_name="axis.jsonl", nature=""),
+     "d6df0ed5f1bc6799307f24889f297cf53accc5a8d4f417dfd602217cb2e8d326"),
+    ("gen_cards 黄金真值 sha256",
+     json.dumps(gen_cards(golden_events, golden_star, golden_linemap, golden_now,
+                          axis_name="axis.jsonl"), ensure_ascii=False, indent=1) + "\n",
+     "0c792a8c92a626df40ca5c389fa1cf02189ca80852d5746a5fd7e5b41a3286d7"),
+]
+for check_name, text, expected in golden_outputs:
+    check(check_name, hashlib.sha256(text.encode("utf-8")).hexdigest() == expected)
+
+# 6. 确定性：同输入同 --now 两次输出一致
 ax = wf("det.jsonl", '{"id":"T1","time":"2026-11-24 23:13","kind":"荣光","event":"交件","status":"完成","cred":"盘","grade":"A","note":"好"}\n')
 p1 = subprocess.run([sys.executable, "-m", "xzntv", "gen-journal", "--axis", ax, "--now", "2026-11-27T02:50:00+08:00", "--name", "axis.jsonl"], cwd=os.path.join(ROOT, "src"), capture_output=True, text=True)
 p2 = subprocess.run([sys.executable, "-m", "xzntv", "gen-journal", "--axis", ax, "--now", "2026-11-27T02:50:00+08:00", "--name", "axis.jsonl"], cwd=os.path.join(ROOT, "src"), capture_output=True, text=True)

@@ -2,6 +2,8 @@
 """逐刺回归：标准库、零外网；按刺 ID 单跑或全跑。"""
 
 import os
+import hashlib
+import json
 import sys
 import tempfile
 import traceback
@@ -64,9 +66,55 @@ def fix_a2_domain_rejection_keeps_required_fields():
         assert not missing_fields, "%s 缺契约必填字段 %r" % (tool_name, missing_fields)
 
 
+def fix_a3_generation_has_golden_semantics():
+    from xzntv.engine import _shortfall, gen_bio, gen_cards, gen_journal
+    from xzntv.loader import Event, load_axis, load_star
+
+    sample = os.path.join(ROOT, "samples", "01-三井寿")
+    events = load_axis(os.path.join(sample, "axis.jsonl"))
+    star, linemap = load_star(os.path.join(sample, "star.json"))
+    now = "2026-11-27T02:50:49+08:00"
+    outputs = {
+        "journal": gen_journal(events, now, axis_name="axis.jsonl", star=star),
+        "bio": gen_bio(events, star, linemap, now, axis_name="axis.jsonl", nature=""),
+        "cards": json.dumps(gen_cards(events, star, linemap, now, axis_name="axis.jsonl"),
+                            ensure_ascii=False, indent=1) + "\n",
+    }
+    expected_hashes = {
+        "journal": "1c5c3a62cacb785a233ef09c2f785d7739f568be9b75faaaf1f4949b913b6048",
+        "bio": "d6df0ed5f1bc6799307f24889f297cf53accc5a8d4f417dfd602217cb2e8d326",
+        "cards": "0c792a8c92a626df40ca5c389fa1cf02189ca80852d5746a5fd7e5b41a3286d7",
+    }
+    for kind, text in outputs.items():
+        actual = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        assert actual == expected_hashes[kind], "%s 黄金哈希漂移: %s" % (kind, actual)
+
+    fixed = [
+        Event("T1", "2026-11-24", "裂缝", "e1", "进行中", "有据", "A", "n", 1),
+        Event("T2", "2026-11-24", "裂缝", "e2", "完成", "", "B", "n", 2),
+        Event("T3", "2026-11-24", "裂缝", "e3", "完成", "有据", "C", "n", 3),
+        Event("T4", "2026-11-24", "裂缝", "e4", "完成", "有据", "A", "", 4),
+        Event("T5", "2026-11-24", "裂缝", "e5", "完成", "有据", "A", "n", 5),
+    ]
+    n_lines, m_lines = _shortfall(fixed)
+    assert n_lines == [
+        "1. 未完成：轴行 T1（状态≠完成）\n",
+        "2. 凭证缺失：轴行 T2（凭证出处=无/空）\n",
+        "3. 待验：轴行 T3（证据级 C，不升级来源档）\n",
+        "4. 旁白缺：轴行 T4（备注空缺）\n",
+    ], n_lines
+    assert len(m_lines) == 4 and all(("T%d" % i) in line for i, line in enumerate(m_lines, 1)), m_lines
+
+    source = open(os.path.join(ROOT, "tests", "run_tests.py"), encoding="utf-8").read()
+    for digest in expected_hashes.values():
+        assert digest in source, "run_tests.py 未钉黄金真值 %s" % digest
+    assert "未达集合四轴语义" in source, "run_tests.py 未钉 _shortfall 语义真值"
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
+    "A3": fix_a3_generation_has_golden_semantics,
 }
 
 
