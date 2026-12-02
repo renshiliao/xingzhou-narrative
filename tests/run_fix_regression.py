@@ -5,6 +5,7 @@ import os
 import hashlib
 import importlib.util
 import json
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -213,12 +214,34 @@ def fix_a5_wasm_jsonl_matches_python_record_semantics():
         assert long_result.startswith("rc=0 nev=1"), "长记录被切行: %s" % long_result
 
 
+def fix_b1_sample_recipes_pin_now_and_match_goldens():
+    readme = open(os.path.join(ROOT, "samples", "README.md"), encoding="utf-8").read()
+    commands = [line.strip() for line in readme.splitlines()
+                if line.strip().startswith("python3 -m xzntv ")]
+    assert len(commands) == 3, commands
+    now = "--now 2026-11-27T02:50:49+08:00"
+    assert all(now in command for command in commands), commands
+    golden = {
+        "gen-journal": "自叙事账.md",
+        "gen-bio": "成长叙事.md",
+        "cards": "cards-对己卡组.json",
+    }
+    for command in commands:
+        args = shlex.split(command)
+        kind = args[3]
+        p = subprocess.run(args, cwd=os.path.join(ROOT, "src"), capture_output=True)
+        expected = open(os.path.join(ROOT, "samples", "01-三井寿", golden[kind]), "rb").read()
+        assert p.returncode == 0, (kind, p.stderr.decode("utf-8", "replace"))
+        assert p.stdout == expected, "%s 配方产物与金样不一致" % kind
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
     "A3": fix_a3_generation_has_golden_semantics,
     "A4": fix_a4_archive_extraction_is_safe_and_sourced,
     "A5": fix_a5_wasm_jsonl_matches_python_record_semantics,
+    "B1": fix_b1_sample_recipes_pin_now_and_match_goldens,
 }
 
 

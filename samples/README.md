@@ -6,10 +6,9 @@
 
 ```sh
 cd src
-python3 -m xzntv gen-journal --star ../samples/01-三井寿/star.json \
-    --axis ../samples/01-三井寿/axis.jsonl --now 2026-11-27T02:50:49+08:00
-python3 -m xzntv gen-bio  --star ../samples/01-三井寿/star.json --axis ../samples/01-三井寿/axis.jsonl
-python3 -m xzntv cards    --star ../samples/01-三井寿/star.json --axis ../samples/01-三井寿/axis.jsonl
+python3 -m xzntv gen-journal --star ../samples/01-三井寿/star.json --axis ../samples/01-三井寿/axis.jsonl --now 2026-11-27T02:50:49+08:00
+python3 -m xzntv gen-bio --star ../samples/01-三井寿/star.json --axis ../samples/01-三井寿/axis.jsonl --now 2026-11-27T02:50:49+08:00
+python3 -m xzntv cards --star ../samples/01-三井寿/star.json --axis ../samples/01-三井寿/axis.jsonl --now 2026-11-27T02:50:49+08:00
 ```
 
 ## 三种玩法（体验式）
