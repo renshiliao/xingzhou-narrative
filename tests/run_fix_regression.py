@@ -3,8 +3,10 @@
 
 import os
 import hashlib
+import importlib.util
 import json
 import sys
+import tarfile
 import tempfile
 import traceback
 
@@ -111,10 +113,79 @@ def fix_a3_generation_has_golden_semantics():
     assert "未达集合四轴语义" in source, "run_tests.py 未钉 _shortfall 语义真值"
 
 
+def fix_a4_archive_extraction_is_safe_and_sourced():
+    module_path = os.path.join(ROOT, "tools", "stress_download.py")
+    source = open(module_path, encoding="utf-8").read()
+    assert "tf.extractall" not in source, "stress_download.py 仍裸 extractall"
+
+    spec = importlib.util.spec_from_file_location("stress_download", module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tar_path = os.path.join(tmp, "evil.tar.gz")
+        with tarfile.open(tar_path, "w:gz") as tf:
+            info = tarfile.TarInfo("../escape.txt")
+            data = b"escape"
+            info.size = len(data)
+            import io
+            tf.addfile(info, io.BytesIO(data))
+        with open(tar_path, "rb") as f:
+            tar_digest = hashlib.sha256(f.read()).hexdigest()
+        manifest_path = os.path.join(tmp, "evil-manifest.json")
+        _write(manifest_path, json.dumps({
+            "schema": "xzntv-stress-download-manifest/1",
+            "source": "regression-fixture",
+            "archive_sha256": tar_digest,
+            "expected_tasks": 1,
+            "output_sha256": "0" * 64,
+        }, ensure_ascii=False))
+        try:
+            module.safe_extract(tar_path, os.path.join(tmp, "out"), manifest_path)
+        except module.ArchiveSecurityError:
+            pass
+        else:
+            raise AssertionError("路径逃逸成员未被拒绝")
+        assert not os.path.exists(os.path.join(tmp, "escape.txt")), "逃逸文件已落盘"
+
+        manifest_path = os.path.join(tmp, "manifest.json")
+        with open(module_path, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        _write(manifest_path, json.dumps({
+            "schema": "xzntv-stress-download-manifest/1",
+            "source": "regression-fixture",
+            "archive_sha256": digest,
+            "expected_tasks": 1,
+            "output_sha256": "0" * 64,
+        }, ensure_ascii=False))
+        manifest = module.load_manifest(manifest_path, module_path)
+        assert manifest["archive_sha256"] == digest
+        _write(manifest_path, json.dumps({
+            "schema": "xzntv-stress-download-manifest/1",
+            "source": "regression-fixture",
+            "archive_sha256": "f" * 64,
+            "expected_tasks": 1,
+            "output_sha256": "0" * 64,
+        }, ensure_ascii=False))
+        try:
+            module.load_manifest(manifest_path, module_path)
+        except module.ArchiveTrustError as e:
+            assert "归档哈希不符" in str(e)
+        else:
+            raise AssertionError("tarball 哈希不匹配未被拒绝")
+        try:
+            module.load_manifest(os.path.join(tmp, "missing.json"), module_path)
+        except module.ArchiveTrustError as e:
+            assert "不可信输入" in str(e)
+        else:
+            raise AssertionError("无来源 manifest 被当成可信输入")
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
     "A3": fix_a3_generation_has_golden_semantics,
+    "A4": fix_a4_archive_extraction_is_safe_and_sourced,
 }
 
 
