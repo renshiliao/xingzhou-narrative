@@ -2,6 +2,7 @@
 """逐刺回归：标准库、零外网；按刺 ID 单跑或全跑。"""
 
 import os
+import re
 import hashlib
 import importlib.util
 import json
@@ -242,6 +243,24 @@ def fix_b2_wasm_readme_points_to_parity_test():
     assert "tests/run_tests.py 的 parity 用例" not in text, "WASM README 仍指向不存在的 parity 用例"
 
 
+def fix_b3_build_export_surface_is_seven():
+    build_path = os.path.join(ROOT, "src", "wasm", "build.sh")
+    build = open(build_path, encoding="utf-8").read()
+    expected = [
+        "xzntv_in_ptr", "xzntv_out_ptr", "xzntv_load", "xzntv_set_meta",
+        "xzntv_gen_journal", "xzntv_validate", "xzntv_nev",
+    ]
+    assert "--export-all" not in build, "build.sh 仍使用 --export-all"
+    exports = re.findall(r"--export=(xzntv_[A-Za-z0-9_]+)", build)
+    assert sorted(exports) == sorted(expected), exports
+    assert "check_wasm_exports.py" in build, "build.sh 缺导出面构建后自检"
+    checked = subprocess.run(
+        [sys.executable, os.path.join(ROOT, "tests", "check_wasm_exports.py"),
+         os.path.join(ROOT, "src", "wasm", "xzntv_core.wasm")],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
@@ -250,6 +269,7 @@ REGRESSIONS = {
     "A5": fix_a5_wasm_jsonl_matches_python_record_semantics,
     "B1": fix_b1_sample_recipes_pin_now_and_match_goldens,
     "B2": fix_b2_wasm_readme_points_to_parity_test,
+    "B3": fix_b3_build_export_surface_is_seven,
 }
 
 
