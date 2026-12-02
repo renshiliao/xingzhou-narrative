@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "xzntv-stress-download-manifest/1",
+  "type": "object",
+  "required": ["schema", "source", "archive_sha256", "expected_tasks", "output_sha256"],
+  "properties": {
+    "schema": {"const": "xzntv-stress-download-manifest/1"},
+    "source": {"type": "string", "minLength": 1},
+    "archive_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "expected_tasks": {"type": "integer", "minimum": 1},
+    "output_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "固定输入、固定机钟下 15 项输出聚合指纹的黄金基线"
+    }
+  },
+  "additionalProperties": true
+}

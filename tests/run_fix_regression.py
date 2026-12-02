@@ -333,6 +333,22 @@ def fix_b6_term_cache_is_keyed_by_path():
         timelayer._TERM_CACHE = old_cache
 
 
+def fix_b7_stress_output_baseline_is_enforced():
+    module_path = os.path.join(ROOT, "tools", "stress_download.py")
+    spec = importlib.util.spec_from_file_location("stress_download_b7", module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    manifest = {"expected_tasks": 15, "output_sha256": "a" * 64}
+    assert not module.verify_output_baseline(manifest, 15, "b" * 64), \
+        "一致的错误产物通过了黄金基线"
+    schema_path = os.path.join(ROOT, "tools", "stress_download_manifest.schema.json")
+    schema = json.load(open(schema_path, encoding="utf-8"))
+    required = set(schema.get("required", []))
+    assert {"schema", "source", "archive_sha256", "expected_tasks", "output_sha256"} <= required
+    guide = open(os.path.join(ROOT, "docs", "压测指引.md"), encoding="utf-8").read()
+    assert "--manifest" in guide and "output_sha256" in guide
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
@@ -345,6 +361,7 @@ REGRESSIONS = {
     "B4": fix_b4_non_object_request_gets_invalid_request,
     "B5": fix_b5_nul_meta_is_rejected_by_python_and_js,
     "B6": fix_b6_term_cache_is_keyed_by_path,
+    "B7": fix_b7_stress_output_baseline_is_enforced,
 }
 
 
