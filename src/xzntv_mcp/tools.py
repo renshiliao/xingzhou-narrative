@@ -85,8 +85,9 @@ def check_tool(args):
     mode = args["mode"]
     if mode == "轴件校验":
         evs = load_axis(args["axis_path"])
-        report = validate(evs, os.path.basename(args["axis_path"]))
-        verdict = "PASS" if "结论：PASS" in report else "WARN"
+        checked = validate(evs, os.path.basename(args["axis_path"]))
+        report = checked.report
+        verdict = checked.verdict
     else:  # 星检
         star, _ = load_star(args["star_path"])
         report = star_check(args["action"], star)

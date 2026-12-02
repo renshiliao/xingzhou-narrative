@@ -67,7 +67,8 @@ CHECK_OUT_DOC = {
     "properties": {
         "status": {"type": "string", "enum": ["ok", "rejected"]},
         "mode": {"type": "string", "enum": ["轴件校验", "星检"]},
-        "verdict": {"type": "string", "description": "轴件校验=PASS|WARN；星检=过|不过"},
+        "verdict": {"type": "string", "enum": ["PASS", "WARN", "过", "不过"],
+                   "description": "轴件校验取 engine.validate() 结构化 verdict（PASS|WARN，不全文反查）；星检=过|不过"},
         "report": {"type": "string", "description": "校验/星检报告全文（星检理由栏引星文原句，禁转述）"},
     },
 }

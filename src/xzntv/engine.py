@@ -25,6 +25,19 @@ PHASE_BY_KIND = {
 PHASE_ORDER = ["高光", "跌落", "壳期", "裂缝", "转折", "爆发", "碎裂", "回正前", "回正"]
 
 
+class ValidationReport(str):
+    """兼容旧字符串调用面的结构化校验回执。"""
+
+    def __new__(cls, report, verdict):
+        obj = str.__new__(cls, report)
+        obj.report = report
+        obj.verdict = verdict
+        return obj
+
+    def as_dict(self):
+        return {"report": self.report, "verdict": self.verdict}
+
+
 def _ids_str(ids, cap=8):
     if len(ids) <= cap:
         return "/".join(ids)
@@ -336,8 +349,9 @@ def validate(events, axis_name="axis"):
     st.append("- 凭证缺失：%d 行（%s）\n" % (len(miss), _ids_str(miss) if miss else "无"))
     st.append("- 备注空缺：%d 行（%s）\n" % (len(nonote), _ids_str(nonote) if nonote else "无"))
     st.append("- 双轨可推导：时段未采到 %d 行｜节气未采到 %d 行\n" % (slot_miss, term_miss))
-    st.append("结论：WARN（未达项见上）\n" if (miss or nonote) else "结论：PASS\n")
-    return "".join(st)
+    verdict = "WARN" if (miss or nonote) else "PASS"
+    st.append("结论：WARN（未达项见上）\n" if verdict == "WARN" else "结论：PASS\n")
+    return ValidationReport("".join(st), verdict)
 
 
 def star_check(action, star):
