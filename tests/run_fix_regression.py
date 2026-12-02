@@ -235,6 +235,13 @@ def fix_b1_sample_recipes_pin_now_and_match_goldens():
         assert p.stdout == expected, "%s 配方产物与金样不一致" % kind
 
 
+def fix_b2_wasm_readme_points_to_parity_test():
+    path = os.path.join(ROOT, "src", "wasm", "README.md")
+    text = open(path, encoding="utf-8").read()
+    assert "tests/wasm_parity.js" in text, "WASM README 未指向 tests/wasm_parity.js"
+    assert "tests/run_tests.py 的 parity 用例" not in text, "WASM README 仍指向不存在的 parity 用例"
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
@@ -242,6 +249,7 @@ REGRESSIONS = {
     "A4": fix_a4_archive_extraction_is_safe_and_sourced,
     "A5": fix_a5_wasm_jsonl_matches_python_record_semantics,
     "B1": fix_b1_sample_recipes_pin_now_and_match_goldens,
+    "B2": fix_b2_wasm_readme_points_to_parity_test,
 }
 
 
