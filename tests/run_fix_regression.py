@@ -5,6 +5,7 @@ import os
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -181,11 +182,43 @@ def fix_a4_archive_extraction_is_safe_and_sourced():
             raise AssertionError("无来源 manifest 被当成可信输入")
 
 
+def fix_a5_wasm_jsonl_matches_python_record_semantics():
+    with tempfile.TemporaryDirectory() as tmp:
+        harness = os.path.join(tmp, "wasm_jsonl_harness")
+        build = subprocess.run(
+            ["clang", "-std=c99", os.path.join(ROOT, "tests", "wasm_jsonl_harness.c"),
+             "-o", harness],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        assert build.returncode == 0, build.stderr
+
+        def run(raw):
+            p = subprocess.run([harness], input=raw,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            return p.stdout.strip()
+
+        bad = run('{"id":"T1" "time":"2026-11-24"}\n')
+        assert bad == "rc=-5", "坏 JSON 未回 E05: %s" % bad
+
+        duplicate = ('{"id":"T1","time":"2026-11-24","kind":"裂缝","event":"e",'
+                     '"status":"进行中","cred":"c","grade":"A","note":"n",'
+                     '"status":"完成"}\n')
+        last = run(duplicate)
+        assert last.startswith("rc=0 nev=1 id=T1 status=完成"), "重复键未取末值: %s" % last
+
+        long_line = ('{"id":"T1","time":"2026-11-24","kind":"裂缝","event":"e",'
+                     '"status":"完成","cred":"c","grade":"A","note":"n",'
+                     '"pad":"' + "x" * 2700 + '"}\n')
+        assert len(long_line) >= 2600
+        long_result = run(long_line)
+        assert long_result.startswith("rc=0 nev=1"), "长记录被切行: %s" % long_result
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
     "A3": fix_a3_generation_has_golden_semantics,
     "A4": fix_a4_archive_extraction_is_safe_and_sourced,
+    "A5": fix_a5_wasm_jsonl_matches_python_record_semantics,
 }
 
 

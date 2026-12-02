@@ -32,6 +32,7 @@ typedef struct {
 
 static char g_in[IN_CAP];
 static char g_out[OUT_CAP];
+static char g_line[IN_CAP];
 static Ev   g_ev[MAX_EV];
 static int  g_nev;
 
@@ -405,77 +406,293 @@ static void term_of_text(const char *t, char *term, int tcap,
     s_copy(src, scap, "查不出");
 }
 
-/* ---------- JSONL 解析（flat object；转义按 \" \\ 逐状态机处理） ---------- */
+/* ---------- JSONL 解析（只动记录解析；时间/节气段不动） ---------- */
 
-static int json_field(const char *line, const char *key, char *out, int cap) {
-    char pat[40];
-    int i = 0, j, klen = 0, o = 0;
-    pat[0] = '"';
-    while (key[klen] && klen < 30) { pat[1 + klen] = key[klen]; klen++; }
-    pat[1 + klen] = '"';
-    pat[2 + klen] = 0;
-    for (i = 0; line[i]; i++) {
-        if (s_eq_n(line + i, pat, 2 + klen)) {
-            j = i + 2 + klen;
-            while (line[j] == ' ' || line[j] == '\t') j++;
-            if (line[j] != ':') continue;
-            j++;
-            while (line[j] == ' ' || line[j] == '\t') j++;
-            if (line[j] != '"') continue;
-            i = j + 1;
-            while (line[i]) {
-                if (line[i] == '\\') {
-                    char c = line[i + 1];
-                    if (!c) break;
-                    char v = (c == 'n') ? '\n' : (c == 't') ? '\t' : (c == 'r') ? '\r' : c;
-                    if (o < cap - 1) out[o++] = v;
-                    i += 2;
-                    continue;
-                }
-                if (line[i] == '"') break;
-                if (o < cap - 1) out[o++] = line[i];
-                i++;
-            }
-            out[o] = 0;
-            return 1;
+typedef struct {
+    char text[F_BIG];
+    int is_null;
+} JsonValue;
+
+static void json_ws(const char **p) {
+    while (**p == ' ' || **p == '\t' || **p == '\n' || **p == '\r') (*p)++;
+}
+
+static int json_hex4(const char **p, unsigned int *out) {
+    int i;
+    unsigned int v = 0;
+    for (i = 0; i < 4; i++) {
+        char c = (*p)[i];
+        unsigned int d;
+        if (c >= '0' && c <= '9') d = (unsigned int)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (unsigned int)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (unsigned int)(c - 'A' + 10);
+        else return 0;
+        v = v * 16 + d;
+    }
+    *p += 4;
+    *out = v;
+    return 1;
+}
+
+static void json_utf8(char *out, int cap, int *n, unsigned int cp) {
+    if (cp == 0) return;
+    if (cp < 0x80) {
+        if (*n < cap - 1) out[(*n)++] = (char)cp;
+    } else if (cp < 0x800) {
+        if (*n + 2 < cap) {
+            out[(*n)++] = (char)(0xc0 | (cp >> 6));
+            out[(*n)++] = (char)(0x80 | (cp & 0x3f));
+        }
+    } else if (cp < 0x10000) {
+        if (*n + 3 < cap) {
+            out[(*n)++] = (char)(0xe0 | (cp >> 12));
+            out[(*n)++] = (char)(0x80 | ((cp >> 6) & 0x3f));
+            out[(*n)++] = (char)(0x80 | (cp & 0x3f));
+        }
+    } else {
+        if (*n + 4 < cap) {
+            out[(*n)++] = (char)(0xf0 | (cp >> 18));
+            out[(*n)++] = (char)(0x80 | ((cp >> 12) & 0x3f));
+            out[(*n)++] = (char)(0x80 | ((cp >> 6) & 0x3f));
+            out[(*n)++] = (char)(0x80 | (cp & 0x3f));
         }
     }
-    out[0] = 0;
-    return 0;
+}
+
+static int json_string(const char **p, char *out, int cap) {
+    int n = 0;
+    if (**p != '"') return 0;
+    (*p)++;
+    while (**p && **p != '"') {
+        unsigned char c = (unsigned char)**p;
+        if (c < 0x20) return 0;
+        if (c != '\\') {
+            if (n < cap - 1) out[n++] = **p;
+            (*p)++;
+            continue;
+        }
+        (*p)++;
+        c = (unsigned char)**p;
+        if (!c) return 0;
+        if (c == 'u') {
+            unsigned int cp, low;
+            (*p)++;
+            if (!json_hex4(p, &cp)) return 0;
+            if (cp >= 0xd800 && cp <= 0xdbff) {
+                if ((*p)[0] != '\\' || (*p)[1] != 'u') return 0;
+                *p += 2;
+                if (!json_hex4(p, &low) || low < 0xdc00 || low > 0xdfff) return 0;
+                cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
+            } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+                return 0;
+            }
+            json_utf8(out, cap, &n, cp);
+            continue;
+        }
+        if (c == 'b') c = '\b';
+        else if (c == 'f') c = '\f';
+        else if (c == 'n') c = '\n';
+        else if (c == 'r') c = '\r';
+        else if (c == 't') c = '\t';
+        else if (c != '"' && c != '\\' && c != '/') return 0;
+        if (n < cap - 1) out[n++] = (char)c;
+        (*p)++;
+    }
+    if (**p != '"') return 0;
+    (*p)++;
+    out[n] = 0;
+    return 1;
+}
+
+static int json_value(const char **p, JsonValue *v, int depth);
+
+static int json_container(const char **p, JsonValue *v, int depth, char close) {
+    int is_object = close == '}';
+    (*p)++;
+    json_ws(p);
+    if (**p == close) { (*p)++; s_copy(v->text, F_BIG, is_object ? "{}" : "[]"); return 1; }
+    if (depth >= 64) return 0;
+    for (;;) {
+        char key[64];
+        JsonValue item;
+        if (is_object) {
+            if (!json_string(p, key, sizeof(key))) return 0;
+            json_ws(p);
+            if (**p != ':') return 0;
+            (*p)++;
+        }
+        if (!json_value(p, &item, depth + 1)) return 0;
+        json_ws(p);
+        if (**p == ',') { (*p)++; json_ws(p); continue; }
+        if (**p == close) { (*p)++; s_copy(v->text, F_BIG, is_object ? "{}" : "[]"); return 1; }
+        return 0;
+    }
+}
+
+static int json_value(const char **p, JsonValue *v, int depth) {
+    int n = 0;
+    v->text[0] = 0;
+    v->is_null = 0;
+    json_ws(p);
+    if (**p == '"') return json_string(p, v->text, F_BIG);
+    if (**p == '{') return json_container(p, v, depth, '}');
+    if (**p == '[') return json_container(p, v, depth, ']');
+    if (s_eq_n(*p, "true", 4)) { *p += 4; s_copy(v->text, F_BIG, "True"); return 1; }
+    if (s_eq_n(*p, "false", 5)) { *p += 5; s_copy(v->text, F_BIG, "False"); return 1; }
+    if (s_eq_n(*p, "null", 4)) { *p += 4; v->is_null = 1; return 1; }
+    if (**p == '-') {
+        v->text[n++] = '-';
+        (*p)++;
+    }
+    if (**p == '0') {
+        v->text[n++] = *(*p)++;
+    } else if (**p >= '1' && **p <= '9') {
+        while (**p >= '0' && **p <= '9') {
+            if (n < F_BIG - 1) v->text[n++] = **p;
+            (*p)++;
+        }
+    } else {
+        return 0;
+    }
+    if (**p == '.') {
+        v->text[n++] = *(*p)++;
+        if (**p < '0' || **p > '9') return 0;
+        while (**p >= '0' && **p <= '9') {
+            if (n < F_BIG - 1) v->text[n++] = **p;
+            (*p)++;
+        }
+    }
+    if (**p == 'e' || **p == 'E') {
+        v->text[n++] = *(*p)++;
+        if (**p == '+' || **p == '-') v->text[n++] = *(*p)++;
+        if (**p < '0' || **p > '9') return 0;
+        while (**p >= '0' && **p <= '9') {
+            if (n < F_BIG - 1) v->text[n++] = **p;
+            (*p)++;
+        }
+    }
+    v->text[n] = 0;
+    return 1;
+}
+
+static int field_slot(const char *key) {
+    if (s_eq(key, "id")) return 0;
+    if (s_eq(key, "time")) return 1;
+    if (s_eq(key, "kind")) return 2;
+    if (s_eq(key, "event")) return 3;
+    if (s_eq(key, "status")) return 4;
+    if (s_eq(key, "cred")) return 5;
+    if (s_eq(key, "grade")) return 6;
+    if (s_eq(key, "note")) return 7;
+    return -1;
+}
+
+static void clean_ascii(char *s) {
+    int a = 0, b = s_len(s), i;
+    while (s[a] == ' ' || s[a] == '\t' || s[a] == '\n' || s[a] == '\r') a++;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\n' || s[b - 1] == '\r')) b--;
+    for (i = 0; a + i < b; i++) s[i] = s[a + i];
+    s[i] = 0;
+}
+
+static void set_field(Ev *e, int slot, const JsonValue *v) {
+    char text[F_BIG];
+    s_copy(text, F_BIG, v->is_null && slot >= 5 ? "" : (v->is_null ? "None" : v->text));
+    clean_ascii(text);
+    if (slot == 0) s_copy(e->id, F_SMALL, text);
+    else if (slot == 1) s_copy(e->time, F_MID, text);
+    else if (slot == 2) s_copy(e->kind, F_SMALL, text);
+    else if (slot == 3) s_copy(e->event, F_BIG, text);
+    else if (slot == 4) s_copy(e->status, F_SMALL, text);
+    else if (slot == 5) s_copy(e->cred, F_MID, text);
+    else if (slot == 6) s_copy(e->grade, 4, text);
+    else if (slot == 7) s_copy(e->note, F_BIG, text);
+}
+
+static int json_event(const char *line, Ev *e, int *seen) {
+    const char *p = line;
+    int slot;
+    for (slot = 0; slot < 8; slot++) seen[slot] = 0;
+    json_ws(&p);
+    if (*p != '{') return 0;
+    p++;
+    json_ws(&p);
+    if (*p == '}') { p++; json_ws(&p); return *p == 0; }
+    for (;;) {
+        char key[64];
+        JsonValue value;
+        if (!json_string(&p, key, sizeof(key))) return 0;
+        json_ws(&p);
+        if (*p != ':') return 0;
+        p++;
+        if (!json_value(&p, &value, 1)) return 0;
+        slot = field_slot(key);
+        if (slot >= 0) { set_field(e, slot, &value); seen[slot] = 1; }
+        json_ws(&p);
+        if (*p == ',') { p++; json_ws(&p); continue; }
+        if (*p == '}') {
+            p++;
+            json_ws(&p);
+            return *p == 0;
+        }
+        return 0;
+    }
 }
 
 static const char *STATUS_V[6] = {"完成", "进行中", "未达", "悬停", "作废", "更正"};
 
 /* ---------- 轴装载 ---------- */
 
-static int load_axis(const char *text, char *err, int errcap) {
+static int load_axis(const char *text, int text_len, char *err, int errcap) {
     int pos = 0, line_no = 0;
     g_nev = 0;
-    while (text[pos]) {
-        char linebuf[2048];
-        int l = 0;
+    while (pos < text_len) {
+        int start = pos, end, l;
+        int seen[8];
         line_no++;
-        while (text[pos] && text[pos] != '\n' && l < 2047) linebuf[l++] = text[pos++];
-        if (text[pos] == '\n') pos++;
-        linebuf[l] = 0;
+        while (pos < text_len && text[pos] != '\n' && text[pos] != '\r') pos++;
+        end = pos;
+        if (pos < text_len && text[pos] == '\r') pos++;
+        if (pos < text_len && text[pos] == '\n') pos++;
+        l = end - start;
         if (l == 0) continue;
+        if (l >= IN_CAP) { s_copy(err, errcap, "E05 JSON 解析失败"); return -5; }
+        for (int i = 0; i < l; i++) g_line[i] = text[start + i];
+        g_line[l] = 0;
+        {
+            const char *q = g_line;
+            int blank = 1;
+            while (*q) {
+                if (*q != ' ' && *q != '\t' && *q != '\n' && *q != '\r') { blank = 0; break; }
+                q++;
+            }
+            if (blank) continue;
+        }
         if (g_nev >= MAX_EV) { s_copy(err, errcap, "E05 轴行数超上限"); return -5; }
         {
             Ev *e = &g_ev[g_nev];
-            int ok_id, k;
-            ok_id = json_field(linebuf, "id", e->id, F_SMALL);
-            json_field(linebuf, "time", e->time, F_MID);
-            json_field(linebuf, "kind", e->kind, F_SMALL);
-            json_field(linebuf, "event", e->event, F_BIG);
-            json_field(linebuf, "status", e->status, F_SMALL);
-            json_field(linebuf, "cred", e->cred, F_MID);
-            json_field(linebuf, "grade", e->grade, 4);
-            json_field(linebuf, "note", e->note, F_BIG);
+            int k, id_len, id_ok = 1;
+            if (!json_event(g_line, e, seen)) { s_copy(err, errcap, "E05 JSON 解析失败"); return -5; }
             e->line = line_no;
-            if (!ok_id || e->id[0] == 0) { s_copy(err, errcap, "E02 缺字段 id"); return -2; }
-            if (e->time[0] == 0 || e->kind[0] == 0 || e->event[0] == 0 || e->status[0] == 0) {
-                s_copy(err, errcap, "E02 缺字段"); return -2;
+            if (!seen[0]) { s_copy(err, errcap, "E02 缺字段 id"); return -2; }
+            for (k = 1; k <= 6; k++) {
+                if (!seen[k]) {
+                    if (k == 1) s_copy(err, errcap, "E02 缺字段 time");
+                    else if (k == 2) s_copy(err, errcap, "E02 缺字段 kind");
+                    else if (k == 3) s_copy(err, errcap, "E02 缺字段 event");
+                    else if (k == 4) s_copy(err, errcap, "E02 缺字段 status");
+                    else if (k == 5) s_copy(err, errcap, "E02 缺字段 cred");
+                    else s_copy(err, errcap, "E02 缺字段 grade");
+                    return -2;
+                }
             }
+            id_len = s_len(e->id);
+            if (id_len < 1 || id_len > 32) id_ok = 0;
+            for (k = 0; k < id_len; k++) {
+                if (e->id[k] == ',' || e->id[k] == ' ' || e->id[k] == '\t' ||
+                    e->id[k] == '\n' || e->id[k] == '\r') id_ok = 0;
+            }
+            if (!id_ok) { s_copy(err, errcap, "E05 T号非法"); return -5; }
             if (!(s_eq(e->grade, "A") || s_eq(e->grade, "B") || s_eq(e->grade, "C"))) {
                 s_copy(err, errcap, "E03 证据级非法"); return -3;
             }
@@ -762,7 +979,7 @@ int xzntv_load(int in_len) {
     int r;
     if (in_len < 0 || in_len >= IN_CAP - 1024) return -9;
     g_in[in_len] = 0;
-    r = load_axis(g_in, err, 64);
+    r = load_axis(g_in, in_len, err, 64);
     return r;
 }
 
