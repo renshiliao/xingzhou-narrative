@@ -156,6 +156,9 @@ class Server:
             except ValueError:
                 self.reply_error(None, -32700, "Parse error")
                 continue
+            if not isinstance(msg, dict):
+                self.reply_error(None, -32600, "Invalid Request: message must be an object")
+                continue
             try:
                 self.dispatch(msg)
             except Exception as e:

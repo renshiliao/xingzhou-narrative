@@ -261,6 +261,20 @@ def fix_b3_build_export_surface_is_seven():
     assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
+def fix_b4_non_object_request_gets_invalid_request():
+    server = os.path.join(ROOT, "src", "xzntv_mcp", "server.py")
+    lines = [
+        "[]",
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{}}',
+    ]
+    p = subprocess.run([sys.executable, server], input="\n".join(lines) + "\n",
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
+    replies = [json.loads(line) for line in p.stdout.splitlines() if line.strip()]
+    assert p.returncode == 0, p.stderr
+    assert replies and (replies[0].get("error") or {}).get("code") == -32600, replies
+    assert len(replies) == 2 and "result" in replies[1], replies
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
@@ -270,6 +284,7 @@ REGRESSIONS = {
     "B1": fix_b1_sample_recipes_pin_now_and_match_goldens,
     "B2": fix_b2_wasm_readme_points_to_parity_test,
     "B3": fix_b3_build_export_surface_is_seven,
+    "B4": fix_b4_non_object_request_gets_invalid_request,
 }
 
 
