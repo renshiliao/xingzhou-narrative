@@ -79,20 +79,27 @@ def term_of_text(time_raw):
     """任意时间标注 → (节气名, 推导来源, 候选注记)。
 
     - 有月日（MM-DD / X月Y日 / YYYY-MM-DD）→ 查 2026 实况表；
-      落在仅有 2025 行的气（大雪/冬至）→ 未采到，候选照列不采；
+    - 年份闸（2026-12-02 修件三批·N-02）：显式年份必须在表采样域（2026 实况）内才可采，
+      任何其他年份一律「未采到」、候选只列不采——禁拿 2026 表套他年（「查不出就写未采到、禁编」
+      的实现边界；双核同修：src/wasm/xzntv_core.c term_of_text 同刀）；
+    - 落在仅有 2025 行的气（大雪/冬至）→ 未采到，候选照列不采；
     - 仅月份（如「四月」）→ 月内多气歧义 → 未采到 + 候选；
     - 其余 → 未采到。
     """
     t = (time_raw or "").strip()
     terms = _load_terms()
     md = None
-    m = re.search(r"\d{4}-(\d{1,2})-(\d{1,2})", t) or re.search(r"(?<!\d)(\d{1,2})-(\d{1,2})(?!\d)", t)
+    year = None
+    # 数字形：(?<!\d)(?:(\d{3,4})-)?(\d{1,2})-(\d{1,2})(?!\d)——年份 3-4 位可显可隐
+    m = re.search(r"(?<!\d)(?:(\d{3,4})-)?(\d{1,2})-(\d{1,2})(?!\d)", t)
     if m:
-        md = (int(m.group(1)), int(m.group(2)))
+        year = int(m.group(1)) if m.group(1) else None
+        md = (int(m.group(2)), int(m.group(3)))
     else:
-        m = re.search(r"(\d{1,2})月(\d{1,2})日?", t)
+        m = re.search(r"(?<!\d)(?:(\d{3,4})年)?(\d{1,2})月(\d{1,2})日?", t)
         if m:
-            md = (int(m.group(1)), int(m.group(2)))
+            year = int(m.group(1)) if m.group(1) else None
+            md = (int(m.group(2)), int(m.group(3)))
     if md is not None:
         mo, dy = md
         if not (1 <= mo <= 12 and 1 <= dy <= 31):
@@ -103,6 +110,9 @@ def term_of_text(time_raw):
             hi = e["end"][0] * 100 + e["end"][1]
             in_span = (lo <= v <= hi) if lo <= hi else (v >= lo or v <= hi)
             if in_span:
+                if year is not None and year != 2026:
+                    return "未采到", "查不出", \
+                        "候选:%s(%d年超出采样范围(表仅2026实况)，不采)" % (e["name"], year)
                 if e.get("coverage") == "2026":
                     return e["name"], "日期查节气表(2026实况)", ""
                 else:

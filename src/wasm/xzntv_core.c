@@ -77,6 +77,15 @@ static void s_app(char *buf, int cap, const char *t) {
     buf[n + i] = 0;
 }
 
+static void int_to_str(int v, char *out) {  /* 正整数→十进制串（年份注记用） */
+    char tmp[12];
+    int n = 0, i;
+    unsigned int u = (unsigned int)v;
+    do { tmp[n++] = (char)('0' + (u % 10u)); u /= 10u; } while (u);
+    for (i = 0; i < n; i++) out[i] = tmp[n - 1 - i];
+    out[n] = 0;
+}
+
 typedef struct { char *p; int len; int cap; int overflow; } SB;
 
 static void sb_init(SB *s, char *buf, int cap) {
@@ -165,55 +174,61 @@ static void slot_of_text(const char *t, char *slot, int scap, char *src, int rca
     s_copy(src, rcap, "查不出");
 }
 
-/* regex 逐位仿真（Python timelayer.term_of_text 同语义）：
- * alt1 = \d{4}-(\d{1,2})-(\d{1,2})   alt2 = (?<!\d)(\d{1,2})-(\d{1,2})(?!\d)
- * 逐位尝试，每位置先 alt1 后 alt2；组 {1,2} 贪婪+回退。命中即停（re.search 语义）。 */
-static int regex_date(const char *t, int *mo, int *dy) {
-    int i, n = s_len(t);
-    for (i = 0; i < n; i++) {
-        /* alt1：恰好 4 位数字 + '-' */
-        if (is_digit(t[i]) && i + 4 < n && is_digit(t[i + 1]) && is_digit(t[i + 2]) &&
-            is_digit(t[i + 3]) && t[i + 4] == '-') {
-            int k = i + 5, g1, n1, g2, n3;
-            for (n1 = 2; n1 >= 1; n1--) {   /* (\d{1,2}) 贪婪+回退 */
-                if (k + n1 < n && is_digit(t[k]) && (n1 < 2 || is_digit(t[k + 1]))) {
-                    if (t[k + n1] != '-') continue;
-                    g1 = 0; { int z; for (z = 0; z < n1; z++) g1 = g1 * 10 + (t[k + z] - '0'); }
-                    {
-                        int k2 = k + n1 + 1;
-                        for (n3 = 2; n3 >= 1; n3--) {  /* (\d{1,2}) 贪婪+回退 */
-                            if (is_digit(t[k2]) && (n3 < 2 || is_digit(t[k2 + 1]))) {
-                                g2 = 0; { int z; for (z = 0; z < n3; z++) g2 = g2 * 10 + (t[k2 + z] - '0'); }
-                                *mo = g1; *dy = g2;
-                                return 1;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        /* alt2：前置非数字 */
-        if (is_digit(t[i]) && (i == 0 || !is_digit(t[i - 1]))) {
-            int k = i, n1;
-            for (n1 = 2; n1 >= 1; n1--) {
-                int g1 = 0, z, k2, n3, ok = 1;
-                for (z = 0; z < n1; z++) if (!is_digit(t[k + z])) { ok = 0; break; }
-                if (!ok) continue;
-                if (t[k + n1] != '-') continue;
-                for (z = 0; z < n1; z++) g1 = g1 * 10 + (t[k + z] - '0');
-                k2 = k + n1 + 1;
-                if (!is_digit(t[k2])) continue;
-                for (n3 = 2; n3 >= 1; n3--) {
-                    int g2 = 0, ok2 = 1;
-                    for (z = 0; z < n3; z++) if (!is_digit(t[k2 + z])) { ok2 = 0; break; }
-                    if (!ok2) continue;
-                    if (is_digit(t[k2 + n3])) continue;   /* (?!\d) */
+/* regex 逐位仿真（Python timelayer.term_of_text 年份闸版同语义）：
+ * 形 = (?<!\d)(?:(\d{3,4})-)?(\d{1,2})-(\d{1,2})(?!\d)
+ * 逐位尝试，每位置先试带年份（{3,4} 先 4 后 3）再试无年份；组 {1,2} 贪婪+回退。
+ * 命中即停（re.search 语义）。年份随结果回传（has_year/year）——
+ * 年份闸（2026-12-02 修件三批·N-02）：显式年份非 2026 一律不套 2026 表。 */
+static int try_md(const char *t, int k, int *mo, int *dy) {
+    /* (\d{1,2})-(\d{1,2})(?!\d) 自 k 起；{1,2} 贪婪+回退 */
+    int n = s_len(t), n1, n3;
+    for (n1 = 2; n1 >= 1; n1--) {
+        int ok = 1, z;
+        for (z = 0; z < n1; z++) if (!is_digit(t[k + z])) { ok = 0; break; }
+        if (!ok) continue;
+        if (t[k + n1] != '-') continue;
+        {
+            int k2 = k + n1 + 1;
+            for (n3 = 2; n3 >= 1; n3--) {
+                int ok2 = 1;
+                for (z = 0; z < n3; z++) if (!is_digit(t[k2 + z])) { ok2 = 0; break; }
+                if (!ok2) continue;
+                if (is_digit(t[k2 + n3])) continue;   /* (?\d) */
+                {
+                    int g1 = 0, g2 = 0;
+                    for (z = 0; z < n1; z++) g1 = g1 * 10 + (t[k + z] - '0');
                     for (z = 0; z < n3; z++) g2 = g2 * 10 + (t[k2 + z] - '0');
                     *mo = g1; *dy = g2;
                     return 1;
                 }
             }
         }
+    }
+    return 0;
+}
+
+static int regex_date(const char *t, int *year, int *has_year, int *mo, int *dy) {
+    int i, n = s_len(t);
+    for (i = 0; i < n; i++) {
+        if (!is_digit(t[i]) || (i > 0 && is_digit(t[i - 1]))) continue;  /* (?<!\d) */
+        /* 带年份：(?:(\d{3,4})-)? 先 4 位后 3 位 */
+        {
+            int ny;
+            for (ny = 4; ny >= 3; ny--) {
+                int ok = 1, z;
+                if (i + ny >= n) continue;
+                for (z = 0; z < ny; z++) if (!is_digit(t[i + z])) { ok = 0; break; }
+                if (!ok || t[i + ny] != '-') continue;
+                if (try_md(t, i + ny + 1, mo, dy)) {
+                    int y = 0;
+                    for (z = 0; z < ny; z++) y = y * 10 + (t[i + z] - '0');
+                    *year = y; *has_year = 1;
+                    return 1;
+                }
+            }
+        }
+        /* 无年份 */
+        if (try_md(t, i, mo, dy)) { *year = 0; *has_year = 0; return 1; }
     }
     return 0;
 }
@@ -241,11 +256,85 @@ static int regex_month(const char *t, int *mo) {
     return 0;
 }
 
+/* 中文形：(?<!\d)(?:(\d{3,4})年)?(\d{1,2})月(\d{1,2})日? —— 与 Python 同语义（年可显可隐） */
+static int regex_date_cn(const char *t, int *year, int *has_year, int *mo, int *dy) {
+    /* UTF-8：年=E5 B9 B4，月=E6 9C 88，日=E6 97 A5 */
+    int i, n = s_len(t);
+    for (i = 0; i < n; i++) {
+        if (!is_digit(t[i]) || (i > 0 && is_digit(t[i - 1]))) continue;
+        {
+            int ny;
+            for (ny = 4; ny >= 3; ny--) {
+                int ok = 1, z;
+                if (i + ny + 2 >= n) continue;
+                for (z = 0; z < ny; z++) if (!is_digit(t[i + z])) { ok = 0; break; }
+                if (!ok) continue;
+                if (!((unsigned char)t[i + ny] == 0xE5 && (unsigned char)t[i + ny + 1] == 0xB9 &&
+                      (unsigned char)t[i + ny + 2] == 0xB4)) continue;  /* 「年」 */
+                {
+                    int k = i + ny + 3, n1;
+                    for (n1 = 2; n1 >= 1; n1--) {
+                        int ok2 = 1, z2;
+                        for (z2 = 0; z2 < n1; z2++) if (!is_digit(t[k + z2])) { ok2 = 0; break; }
+                        if (!ok2) continue;
+                        if (!((unsigned char)t[k + n1] == 0xE6 && (unsigned char)t[k + n1 + 1] == 0x9C &&
+                              (unsigned char)t[k + n1 + 2] == 0x88)) continue;  /* 「月」 */
+                        {
+                            int k2 = k + n1 + 3, n3;
+                            for (n3 = 2; n3 >= 1; n3--) {
+                                int ok3 = 1;
+                                for (z2 = 0; z2 < n3; z2++) if (!is_digit(t[k2 + z2])) { ok3 = 0; break; }
+                                if (!ok3) continue;
+                                {   /* 日? 可选，无尾锚 */
+                                    int g1 = 0, g2 = 0, y = 0;
+                                    for (z2 = 0; z2 < n1; z2++) g1 = g1 * 10 + (t[k + z2] - '0');
+                                    for (z2 = 0; z2 < n3; z2++) g2 = g2 * 10 + (t[k2 + z2] - '0');
+                                    for (z2 = 0; z2 < ny; z2++) y = y * 10 + (t[i + z2] - '0');
+                                    *mo = g1; *dy = g2; *year = y; *has_year = 1;
+                                    return 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        /* 无年份 */
+        {
+            int n1;
+            for (n1 = 2; n1 >= 1; n1--) {
+                int ok = 1, z;
+                for (z = 0; z < n1; z++) if (!is_digit(t[i + z])) { ok = 0; break; }
+                if (!ok) continue;
+                if (!((unsigned char)t[i + n1] == 0xE6 && (unsigned char)t[i + n1 + 1] == 0x9C &&
+                      (unsigned char)t[i + n1 + 2] == 0x88)) continue;
+                {
+                    int k2 = i + n1 + 3, n3;
+                    for (n3 = 2; n3 >= 1; n3--) {
+                        int ok3 = 1, z2;
+                        for (z2 = 0; z2 < n3; z2++) if (!is_digit(t[k2 + z2])) { ok3 = 0; break; }
+                        if (!ok3) continue;
+                        {
+                            int g1 = 0, g2 = 0;
+                            for (z2 = 0; z2 < n1; z2++) g1 = g1 * 10 + (t[i + z2] - '0');
+                            for (z2 = 0; z2 < n3; z2++) g2 = g2 * 10 + (t[k2 + z2] - '0');
+                            *mo = g1; *dy = g2; *year = 0; *has_year = 0;
+                            return 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 static void term_of_text(const char *t, char *term, int tcap,
                          char *src, int scap, char *cand, int ccap) {
-    int mo = 0, dy = 0;
+    int mo = 0, dy = 0, year = 0, has_year = 0;
     cand[0] = 0;
-    if (regex_date(t, &mo, &dy)) {
+    if (regex_date(t, &year, &has_year, &mo, &dy) ||
+        regex_date_cn(t, &year, &has_year, &mo, &dy)) {
         if (!(mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31)) {
             s_copy(term, tcap, "未采到");
             s_copy(src, scap, "查不出");
@@ -257,7 +346,19 @@ static void term_of_text(const char *t, char *term, int tcap,
                 int lo = TERMS[k].s_md, hi = TERMS[k].e_md, in_span;
                 in_span = (lo <= hi) ? (v >= lo && v <= hi) : (v >= lo || v <= hi);
                 if (in_span) {
-                    if (TERMS[k].cov2026) {
+                    if (has_year && year != 2026) {
+                        /* 年份闸（2026-12-02 修件三批·N-02）：显式年份超采样范围
+                           （表仅 2026 实况）→ 未采到，候选只列不采（禁编） */
+                        char yb[12];
+                        int_to_str(year, yb);
+                        s_copy(term, tcap, "未采到");
+                        s_copy(src, scap, "查不出");
+                        s_copy(cand, ccap, "候选:");
+                        s_app(cand, ccap, TERMS[k].name);
+                        s_app(cand, ccap, "(");
+                        s_app(cand, ccap, yb);
+                        s_app(cand, ccap, "年超出采样范围(表仅2026实况)，不采)");
+                    } else if (TERMS[k].cov2026) {
                         s_copy(term, tcap, TERMS[k].name);
                         s_copy(src, scap, "日期查节气表(2026实况)");
                     } else {
