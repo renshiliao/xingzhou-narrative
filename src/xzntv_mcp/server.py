@@ -133,7 +133,7 @@ class Server:
                                 "structuredContent": result,
                                 "isError": False})
         except AxisError as e:               # 领域拒绝（E01–E09）=正常出参，不是传输错
-            result = {"status": "rejected", "拦因码": [e.code], "detail": e.msg}
+            result = contract.rejection_result(name, args, e.code, e.msg)
             self.reply(msg_id, {"content": [{"type": "text",
                                              "text": json.dumps(result, ensure_ascii=False)}],
                                 "structuredContent": result,

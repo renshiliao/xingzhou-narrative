@@ -22,7 +22,9 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
 from mcp_client import MCPStdioClient                      # noqa: E402
+from xzntv_mcp import contract                              # noqa: E402
 
 NOW = "2026-11-27T02:50:49+08:00"                          # 黄金件机钟（包内定版时刻）
 NAME = "axis.jsonl"
@@ -224,39 +226,48 @@ def main():
         check("B8 轴件校验缺 axis_path → -32602",
               (r.get("error") or {}).get("code") == -32602, r)
 
-        def domain_reject(args, code):
-            r = c.call_tool("xzntv_gen_journal", args)
+        def domain_reject(tool_name, args, code):
+            r = c.call_tool(tool_name, args)
             p = payload(r)
+            required = contract.CONTRACTS[tool_name]["出参"]["required"]
             return (r.get("result") or {}).get("isError") is False and p \
-                and p.get("status") == "rejected" and code in (p.get("拦因码") or []), r
+                and p.get("status") == "rejected" and code in (p.get("拦因码") or []) \
+                and all(k in p for k in required), r
 
-        ok, r = domain_reject({"axis_path": bad_grade}, "E03")
+        ok, r = domain_reject("xzntv_gen_journal", {"axis_path": bad_grade}, "E03")
         NEG += 1
         check("B9 坏轴件（证据级 D）→ 正常出参 rejected+E03（非传输错）", ok, r)
 
-        ok, r = domain_reject({"axis_path": os.path.join(tmp, "没有这个文件.jsonl")}, "E09")
+        ok, r = domain_reject("xzntv_gen_journal",
+                              {"axis_path": os.path.join(tmp, "没有这个文件.jsonl")}, "E09")
         NEG += 1
         check("B10 文件不存在 → rejected+E09", ok, r)
 
-        ok, r = domain_reject({"axis_path": dup_id}, "E07")
+        ok, r = domain_reject("xzntv_gen_journal", {"axis_path": dup_id}, "E07")
         NEG += 1
         check("B11 重复 T 号 → rejected+E07", ok, r)
 
-        ok, r = domain_reject({"axis_path": long_field}, "E05")
+        ok, r = domain_reject("xzntv_gen_journal", {"axis_path": long_field}, "E05")
         NEG += 1
         check("B12 字段超长 5000 字 → rejected+E05", ok, r)
 
-        ok, r = domain_reject({"axis_path": empty_axis}, "E01")
+        ok, r = domain_reject("xzntv_gen_journal", {"axis_path": empty_axis}, "E01")
         NEG += 1
         check("B13 空轴件 → rejected+E01", ok, r)
 
-        ok, r = domain_reject({"axis_path": bad_utf8}, "E04")
+        ok, r = domain_reject("xzntv_gen_journal", {"axis_path": bad_utf8}, "E04")
         NEG += 1
         check("B14 非 UTF-8 → rejected+E04", ok, r)
 
-        ok, r = domain_reject({"axis_path": axis, "star_path": bad_star}, "E08")
+        ok, r = domain_reject("xzntv_gen_journal",
+                              {"axis_path": axis, "star_path": bad_star}, "E08")
         NEG += 1
         check("B15 坏星件（缺 star 字段）→ rejected+E08", ok, r)
+
+        ok, r = domain_reject("xzntv_check",
+                              {"mode": "轴件校验", "axis_path": bad_grade}, "E03")
+        NEG += 1
+        check("B17 校验口 rejected 回执补齐全字段", ok, r)
 
         c.notify("notifications/随便什么")
         r = c.ping()

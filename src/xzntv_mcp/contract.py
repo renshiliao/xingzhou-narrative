@@ -49,12 +49,12 @@ GEN_OUT_DOC = {
     "required": ["status", "kind", "text", "bytes", "lines", "now", "wrote"],
     "properties": {
         "status": {"type": "string", "enum": ["ok", "rejected"]},
-        "kind": {"type": "string", "description": "自叙账 | 成长叙事 | 对己卡组"},
-        "text": {"type": "string", "description": "生成件全文（自叙账/成长叙事=Markdown；对己卡组=JSON 文本）"},
-        "bytes": {"type": "integer", "description": "UTF-8 字节数"},
-        "lines": {"type": "integer", "description": "换行数"},
-        "now": {"type": "string", "description": "实际使用的生成时刻"},
-        "wrote": {"type": ["string", "null"], "description": "落盘路径（out_path 给了才有）"},
+        "kind": {"type": "string", "description": "自叙账 | 成长叙事 | 对己卡组；rejected=预期生成件名"},
+        "text": {"type": "string", "description": "生成件全文；rejected=空串（未产出）"},
+        "bytes": {"type": "integer", "description": "UTF-8 字节数；rejected=0"},
+        "lines": {"type": "integer", "description": "换行数；rejected=0"},
+        "now": {"type": "string", "description": "实际使用的生成时刻；rejected=空串（生成未启动）"},
+        "wrote": {"type": ["string", "null"], "description": "落盘路径；未落盘/rejected=null"},
         "拦因码": {"type": "array", "items": {"type": "string"},
                    "description": "rejected 时给：E01–E09（loader 错误码）"},
         "detail": {"type": "string", "description": "rejected 时的实情描述"},
@@ -67,9 +67,9 @@ CHECK_OUT_DOC = {
     "properties": {
         "status": {"type": "string", "enum": ["ok", "rejected"]},
         "mode": {"type": "string", "enum": ["轴件校验", "星检"]},
-        "verdict": {"type": "string", "enum": ["PASS", "WARN", "过", "不过"],
-                   "description": "轴件校验取 engine.validate() 结构化 verdict（PASS|WARN，不全文反查）；星检=过|不过"},
-        "report": {"type": "string", "description": "校验/星检报告全文（星检理由栏引星文原句，禁转述）"},
+        "verdict": {"type": "string", "enum": ["PASS", "WARN", "过", "不过", ""],
+                   "description": "轴件校验取 engine.validate() 结构化 verdict（PASS|WARN，不全文反查）；星检=过|不过；rejected=空串"},
+        "report": {"type": "string", "description": "校验/星检报告全文（星检理由栏引星文原句，禁转述）；rejected=空串"},
     },
 }
 
@@ -159,6 +159,26 @@ CONTRACTS = {
 
 # 逐口运行时必填（JSON Schema required 的机读副本，server 校验用）
 REQUIRED = {name: list(c["入参"].get("required", [])) for name, c in CONTRACTS.items()}
+
+
+def rejection_result(tool_name, args, code, detail):
+    """领域拒绝回执：契约必填位全部显式占位，空值语义见出参 schema。"""
+    if tool_name in ("xzntv_gen_journal", "xzntv_gen_bio", "xzntv_gen_cards"):
+        kind = {
+            "xzntv_gen_journal": "自叙账",
+            "xzntv_gen_bio": "成长叙事",
+            "xzntv_gen_cards": "对己卡组",
+        }[tool_name]
+        result = {"status": "rejected", "kind": kind, "text": "", "bytes": 0,
+                  "lines": 0, "now": "", "wrote": None}
+    elif tool_name == "xzntv_check":
+        result = {"status": "rejected", "mode": args.get("mode", ""), "verdict": "",
+                  "report": ""}
+    else:
+        result = {"status": "rejected"}
+    result["拦因码"] = [code]
+    result["detail"] = detail
+    return result
 
 
 def tool_descriptors():

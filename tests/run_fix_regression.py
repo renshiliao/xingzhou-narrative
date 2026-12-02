@@ -36,8 +36,37 @@ def fix_a1_verdict_cannot_be_forged():
     assert r2["verdict"] == "WARN", "文件名注入把 WARN 翻成 %r" % r2["verdict"]
 
 
+def fix_a2_domain_rejection_keeps_required_fields():
+    from xzntv_mcp import contract
+    from xzntv_mcp.server import Server
+
+    class CaptureServer(Server):
+        def __init__(self):
+            super().__init__()
+            self.sent = []
+
+        def send(self, obj):
+            self.sent.append(obj)
+
+    missing = os.path.join(tempfile.gettempdir(), "xzntv-a2-missing.jsonl")
+    cases = [
+        ("xzntv_gen_journal", {"axis_path": missing}),
+        ("xzntv_check", {"mode": "轴件校验", "axis_path": missing}),
+    ]
+    for tool_name, args in cases:
+        server = CaptureServer()
+        server.handle_tool_call(1, {"name": tool_name, "arguments": args})
+        result = server.sent[-1]["result"]
+        payload = result["structuredContent"]
+        required = contract.CONTRACTS[tool_name]["出参"]["required"]
+        missing_fields = [key for key in required if key not in payload]
+        assert result["isError"] is False, "%s 领域拒绝被误报传输错" % tool_name
+        assert not missing_fields, "%s 缺契约必填字段 %r" % (tool_name, missing_fields)
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
+    "A2": fix_a2_domain_rejection_keeps_required_fields,
 }
 
 
