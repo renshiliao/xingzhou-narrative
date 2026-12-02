@@ -349,6 +349,18 @@ def fix_b7_stress_output_baseline_is_enforced():
     assert "--manifest" in guide and "output_sha256" in guide
 
 
+def fix_b8_delivery_evidence_is_marked_unreproducible_in_repo():
+    paths = [
+        os.path.join(ROOT, "README.md"),
+        os.path.join(ROOT, "docs", "压测报告-三向.md"),
+        os.path.join(ROOT, "docs", "mcp.md"),
+    ]
+    texts = {path: open(path, encoding="utf-8").read() for path in paths}
+    for path, text in texts.items():
+        assert "仓内不可复核" in text, "%s 未声明仓内不可复核" % path
+    assert "_verify.py 内跑，幂等可重复" not in texts[os.path.join(ROOT, "docs", "mcp.md")]
+
+
 REGRESSIONS = {
     "A1": fix_a1_verdict_cannot_be_forged,
     "A2": fix_a2_domain_rejection_keeps_required_fields,
@@ -362,6 +374,7 @@ REGRESSIONS = {
     "B5": fix_b5_nul_meta_is_rejected_by_python_and_js,
     "B6": fix_b6_term_cache_is_keyed_by_path,
     "B7": fix_b7_stress_output_baseline_is_enforced,
+    "B8": fix_b8_delivery_evidence_is_marked_unreproducible_in_repo,
 }
 
 
