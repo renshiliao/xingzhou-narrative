@@ -7,8 +7,8 @@
 #   B) clang + wasm-ld（LLVM 工具链）
 set -e
 cd "$(dirname "$0")"
+EXP="-Wl,--export=xzntv_in_ptr -Wl,--export=xzntv_out_ptr -Wl,--export=xzntv_load -Wl,--export=xzntv_set_meta -Wl,--export=xzntv_gen_journal -Wl,--export=xzntv_validate -Wl,--export=xzntv_nev"
 if python3 -c "import ziglang" 2>/dev/null; then
-  EXP="-Wl,--export=xzntv_in_ptr -Wl,--export=xzntv_out_ptr -Wl,--export=xzntv_load -Wl,--export=xzntv_set_meta -Wl,--export=xzntv_gen_journal -Wl,--export=xzntv_validate -Wl,--export=xzntv_nev"
   python3 -m ziglang cc --target=wasm32-freestanding -O2 -nostdlib \
     -Wl,--no-entry -Wl,--export-memory $EXP -o xzntv_core.wasm xzntv_core.c
 elif command -v wasm-ld >/dev/null 2>&1; then
